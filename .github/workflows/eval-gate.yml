@@ -1,0 +1,42 @@
+# The gate: on every PR that changes the agent, its configuration or the evals, run the experiment and block the
+# merge when quality drops, or when the agent becomes too expensive or too slow (thresholds.json). Needs two repository secrets: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY
+# (GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret).
+# For the merge to really be blocked, also mark this check as required: Settings -> Branches -> branch protection.
+name: research-agent-gate
+
+on:
+  pull_request:
+    paths: ["research/**", "evals/**", "gate.py", "thresholds.json", "baseline.json"]   # research/configs.py: ACTIVE
+
+permissions:
+  contents: read
+  pull-requests: write   # the PR comment with the scores
+  actions: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LLM_BACKEND: sim       # the simulated agent: free. With the real model: anthropic, and an ANTHROPIC_API_KEY secret
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # The action installs only the Langfuse SDK. Our code needs requirements.txt, so we install it ourselves.
+      - run: pip install -r requirements.txt
+      # Pinned to a release commit, as Langfuse recommends (the comment says which version it is).
+      - uses: langfuse/experiment-action@0a6ce59e6ebb0c21ec4d35c372b819ce8f65eaea # v1.0.13
+        with:
+          langfuse_public_key: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          langfuse_secret_key: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          langfuse_base_url: https://cloud.langfuse.com   # US project: https://us.cloud.langfuse.com
+          experiment_path: gate.py
+          dataset_name: research/ofek-regression          # from build_dataset.py
+          should_skip_sdk_installation: "true"
+          github_token: ${{ github.token }}
